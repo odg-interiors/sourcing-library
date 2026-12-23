@@ -177,12 +177,6 @@
   .tab.selected .count{ background:var(--ink); color:var(--paper); }
   .tab.pending .count{ background:var(--red); color:#fff; }
 
-  .tab.sub-with-tiers:before{ content:none; }
-  .tab.sub-with-tiers{ padding-left:12px; }
-  .tab.tiertab{ padding-left:24px; font-size:11px; }
-  .tab.tiertab:before{ left:11px; }
-  .tab.sub-with-tiers .chevron.small{ display:inline-block; font-size:8px; transition:transform 0.15s ease; margin-right:2px; }
-  .tab.sub-with-tiers.expanded .chevron.small{ transform:rotate(90deg); }
   .tab.cat-with-subs .chevron.small{
     display:inline-block;
     font-size:8px;
@@ -228,16 +222,6 @@
     display:grid;
     grid-template-columns:repeat(auto-fill, minmax(240px, 1fr));
     gap:12px;
-  }
-  .tier-block{ margin:0 0 16px; }
-  .tier-heading{
-    font-family:'Archivo', sans-serif;
-    font-weight:600;
-    font-size:10.5px;
-    letter-spacing:0.14em;
-    text-transform:uppercase;
-    color:var(--ink-soft);
-    margin:4px 0 8px;
   }
   .subcat-block{ margin-bottom:22px; }
   .subcat-block:last-child{ margin-bottom:0; }
@@ -297,38 +281,11 @@
     margin:2px 0 14px; line-height:1.4;
   }
   .check-row input{ margin-top:2px; }
-  .panel-note{
-    font-family:'Archivo', sans-serif;
-    font-size:12.5px;
-    line-height:1.5;
-    color:var(--ink-soft);
-    background:rgba(0,0,0,0.04);
-    border-left:3px solid #C8962E;
-    border-radius:3px;
-    padding:9px 12px;
-    margin:0 0 16px;
-    max-width:760px;
-  }
-  .panel-note strong{ color:var(--ink); }
   .ohara-star{ color:#C8962E; margin-right:5px; font-size:0.95em; }
-  .cat-chips{ display:flex; flex-wrap:wrap; gap:4px; margin:2px 0 9px; }
-  .cat-chips .chip.chip-link{
-    border:0; cursor:pointer; font-family:'Archivo', sans-serif;
-    transition:background .12s, color .12s;
-  }
-  .cat-chips .chip.chip-link:hover, .cat-chips .chip.chip-link:focus{
-    background:var(--ink); color:var(--paper); outline:none;
-  }
-  .card.flash{ border-color:#C8962E; box-shadow:0 0 0 2px #C8962E, 0 6px 18px rgba(200,150,46,0.35); }
-  .cat-chips .chip{
-    font-family:'Archivo', sans-serif;
-    font-size:9px;
-    letter-spacing:0.08em;
-    text-transform:uppercase;
-    color:var(--ink-soft);
-    background:rgba(0,0,0,0.06);
-    padding:2px 7px;
-    border-radius:8px;
+  .price-tier{
+    display:inline-block; font-family:'Archivo', sans-serif; font-weight:600;
+    font-size:11px; letter-spacing:0.06em; color:var(--ink-soft);
+    background:rgba(0,0,0,0.06); padding:1px 7px; border-radius:8px; margin:0 0 9px;
   }
   .card .url{
     font-family:'Archivo', sans-serif;
@@ -577,7 +534,7 @@ const DB = (() => {
 
   const CATEGORY_GROUPS = [
     { label: 'Reference/Inspiration', categories: [
-      "OHARA'S SOURCES",'DESIGN LIBRARY','INSPIRATION','ODG PINTEREST'
+      'DESIGN LIBRARY','INSPIRATION','ODG PINTEREST'
     ]},
     { label: 'Construction', categories: [
       'ANTIQUE ARCH ELEMENTS','APPLIANCES','CLOSET RODS & FOOTRAILS','FIREPLACES','FLOORING',
@@ -610,13 +567,10 @@ const DB = (() => {
     view: 'resources',
     selectedCategory: null,
     selectedSubcat: null,
-    selectedTier: null,
-    expandedSubs: {},
     query: '',
     modalOpen: false,
     expandedGroups: {},
     expandedCats: {},
-    highlightId: null,
     edits: {},
     added: [],
     original: {}
@@ -653,6 +607,8 @@ const DB = (() => {
     }
     if (!Object.keys(data.resources).length){ showImporter(data.pending); return; }
     state.resources = data.resources;
+    // Ohara's Sources is no longer a category. Drop the old empty placeholder if the database still has it.
+    if (state.resources["OHARA'S SOURCES"] && !state.resources["OHARA'S SOURCES"].length) delete state.resources["OHARA'S SOURCES"];
     const taken = new Set();
     for (const cat of Object.keys(state.resources)){
       for (const it of state.resources[cat]){
@@ -687,13 +643,12 @@ const DB = (() => {
     return known.concat(extra);
   }
 
-  const OHARA_CAT = "OHARA'S SOURCES";
-
   function byCatName(a, b){ return a.localeCompare(b, 'en', { sensitivity: 'base' }); }
 
-  // Subcategories are alphabetical everywhere. Price tiers (inside Hardware) run Low -> High.
+  // Subcategories are alphabetical everywhere. 
   const SUBCAT_ORDER = [];
-  const TIER_ORDER = ['Low','Low to Mid','Mid','Mid to High','High'];
+  // Hardware price tiers are shown as dollar signs on each card.
+  const TIER_SYMBOL = { 'Low':'$', 'Low to Mid':'$$', 'Mid':'$$', 'Mid to High':'$$$', 'High':'$$$' };
   function subcatRank(k){ const i = SUBCAT_ORDER.indexOf(k); return i < 0 ? 100 : i; }
   function bySubcat(a, b){
     return (subcatRank(a) - subcatRank(b)) || a.localeCompare(b, 'en', { sensitivity: 'base' });
@@ -730,40 +685,12 @@ const DB = (() => {
     return c !== 0 ? c : byName(a, b);
   }
 
-  // Every item flagged ohara:true, merged by link so a source that sits in several
-  // categories appears once, with all of its categories listed.
-  function oharaEntries(){
-    const byKey = new Map();
-    for (const cat of Object.keys(state.resources)){
-      if (cat === OHARA_CAT) continue;
-      for (const item of state.resources[cat]){
-        if (!item.ohara) continue;
-        // item.ohara is true, or {name, url} = the source exactly as Ohara sent it
-        const src = (item.ohara && item.ohara.url) ? item.ohara : { name: item.name, url: item.url };
-        const key = (src.url || src.name || '').trim().toLowerCase().replace(/\/+$/, '');
-        const label = item.subcat ? `${cat} › ${item.subcat}` : cat;
-        if (!byKey.has(key)){
-          byKey.set(key, { name: src.name, url: src.url, vendor: src.name, ohara: true, __cats: [label], __refs: [{ label, cat, id: item.id }] });
-        } else {
-          const e = byKey.get(key);
-          if (!e.__cats.includes(label)){ e.__cats.push(label); e.__refs.push({ label, cat, id: item.id }); }
-        }
-      }
-    }
-    return Array.from(byKey.values()).sort(byVendor);
-  }
-
-  function catCount(name){
-    return name === OHARA_CAT ? oharaEntries().length : state.resources[name].length;
-  }
-
-  function catLabel(name){
-    return name === OHARA_CAT ? '★ ' + name : name;
-  }
+  function catCount(name){ return state.resources[name].length; }
+  function catLabel(name){ return name; }
 
   function groupedCatOptionsHtml(){
     return CATEGORY_GROUPS.map(g => {
-      const cats = g.categories.filter(c => c in state.resources && c !== OHARA_CAT).sort(byCatName);
+      const cats = g.categories.filter(c => c in state.resources).sort(byCatName);
       if (!cats.length) return '';
       const opts = cats.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
       return `<optgroup label="${escapeHtml(g.label)}">${opts}</optgroup>`;
@@ -777,24 +704,10 @@ const DB = (() => {
   }
 
   function subcatsOf(catName){
-    if (catName === OHARA_CAT){
-      const cats = new Set();
-      oharaEntries().forEach(e => e.__refs.forEach(r => cats.add(r.cat)));
-      return Array.from(cats).sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' }));
-    }
     const items = state.resources[catName] || [];
     const order = [];
     items.forEach(i => { if (i.subcat && !order.includes(i.subcat)) order.push(i.subcat); });
     return order.sort(bySubcat);
-  }
-
-  function tiersOf(catName, subcat){
-    const set = [];
-    (state.resources[catName] || []).forEach(i => {
-      if (i.subcat === subcat && i.tier && !set.includes(i.tier)) set.push(i.tier);
-    });
-    const rank = k => { const n = TIER_ORDER.indexOf(k); return n < 0 ? 100 : n; };
-    return set.sort((a, b) => (rank(a) - rank(b)) || a.localeCompare(b, 'en', { sensitivity: 'base' }));
   }
 
   function currentItems(){
@@ -809,13 +722,8 @@ const DB = (() => {
       }
       return out;
     }
-    if (state.selectedCategory === OHARA_CAT){
-      const all = oharaEntries();
-      return state.selectedSubcat ? all.filter(e => e.__refs.some(r => r.cat === state.selectedSubcat)) : all;
-    }
     return (state.resources[state.selectedCategory]||[])
       .filter(i => !state.selectedSubcat || i.subcat === state.selectedSubcat)
-      .filter(i => !state.selectedTier || i.tier === state.selectedTier)
       .map(i => Object.assign({}, i, {__cat: state.selectedCategory}))
       .sort(byVendor);
   }
@@ -839,25 +747,10 @@ const DB = (() => {
                     <span>${escapeHtml(catLabel(name))}</span><span class="count">${count}</span></li>`;
         }
         const subTabs = subcats.map(sc => {
-          const scCount = name === OHARA_CAT
-            ? oharaEntries().filter(e => e.__refs.some(r => r.cat === sc)).length
-            : state.resources[name].filter(i => i.subcat === sc).length;
-          const tiers = name === OHARA_CAT ? [] : tiersOf(name, sc);
-          const scSel = isActiveCat && state.selectedSubcat === sc && !state.selectedTier;
-          if (!tiers.length){
-            return `<li class="tab subtab ${scSel?'selected':''}" data-view="resources" data-cat="${escapeHtml(name)}" data-subcat="${escapeHtml(sc)}">
+          const scCount = state.resources[name].filter(i => i.subcat === sc).length;
+          const scSel = isActiveCat && state.selectedSubcat === sc;
+          return `<li class="tab subtab ${scSel?'selected':''}" data-view="resources" data-cat="${escapeHtml(name)}" data-subcat="${escapeHtml(sc)}">
                     <span>${escapeHtml(sc)}</span><span class="count">${scCount}</span></li>`;
-          }
-          const subOpen = !!state.expandedSubs[name + '|' + sc];
-          const tierTabs = tiers.map(t => {
-            const tCount = state.resources[name].filter(i => i.subcat === sc && i.tier === t).length;
-            const tSel = isActiveCat && state.selectedSubcat === sc && state.selectedTier === t;
-            return `<li class="tab subtab tiertab ${tSel?'selected':''}" data-view="resources" data-cat="${escapeHtml(name)}" data-subcat="${escapeHtml(sc)}" data-tier="${escapeHtml(t)}">
-                      <span>${escapeHtml(t)}</span><span class="count">${tCount}</span></li>`;
-          }).join('');
-          return `<li class="tab subtab sub-with-tiers ${scSel?'selected':''} ${subOpen?'expanded':''}" data-view="resources" data-cat="${escapeHtml(name)}" data-subcat="${escapeHtml(sc)}">
-                    <span><span class="chevron small">▶</span> ${escapeHtml(sc)}</span><span class="count">${scCount}</span></li>
-                  ${subOpen ? `<ul class="tab-list tier-list">${tierTabs}</ul>` : ''}`;
         }).join('');
         return `<li class="tab cat-with-subs ${sel?'selected':''} ${catExpanded?'expanded':''}" data-view="resources" data-cat="${escapeHtml(name)}">
                   <span><span class="chevron small">▶</span> ${escapeHtml(catLabel(name))}</span><span class="count">${count}</span></li>
@@ -886,21 +779,20 @@ const DB = (() => {
     } else {
       const items = currentItems();
       const label = state.selectedCategory
-        ? (state.selectedSubcat ? `${catLabel(state.selectedCategory)} — ${state.selectedSubcat}${state.selectedTier ? ' — ' + state.selectedTier : ''}` : catLabel(state.selectedCategory))
+        ? (state.selectedSubcat ? `${catLabel(state.selectedCategory)} — ${state.selectedSubcat}` : catLabel(state.selectedCategory))
         : 'Select a category';
       mainHtml = `
         <div class="panel-head">
           <div class="panel-title">${escapeHtml(label)}</div>
           <div class="panel-sub">${items.length} resource${items.length===1?'':'s'}</div>
         </div>
-        ${state.selectedCategory === OHARA_CAT ? `<p class="panel-note"><strong>Note:</strong> Each card here is one source Ohara sent, with the categories it's filed under shown as tags. Open ★ Ohara's Sources in the menu to filter by category, or click a tag to jump to that entry in its category. These cards can't be edited here. To change the title or link of one of its entries, open that entry in its own category (look for the ★) and click the ✎ on that card.</p>` : ''}
         ${renderGrid(items, false)}`;
     }
 
     app.innerHTML = `
       <header class="top">
         <div>
-          <p class="brand-eyebrow">ODG Interiors — Internal · Secure build 1 · ${totalResources} links</p>
+          <p class="brand-eyebrow">ODG Interiors — Internal · Secure build 2 · ${totalResources} links</p>
           <h1>Sourcing Library</h1>
         </div>
         <div class="top-right">
@@ -937,20 +829,6 @@ const DB = (() => {
     });
     document.getElementById('addBtn').addEventListener('click', openModal);
     document.getElementById('signOutBtn').addEventListener('click', () => AUTH.signOut());
-    app.querySelectorAll('.chip-link').forEach(b => {
-      b.addEventListener('click', ev => {
-        ev.preventDefault(); ev.stopPropagation();
-        const cat = b.dataset.gotoCat;
-        state.query = '';
-        state.view = 'resources';
-        state.selectedCategory = cat;
-        state.selectedSubcat = null;
-        state.selectedTier = null;
-        state.expandedGroups[categoryGroupFor(cat)] = true;
-        state.highlightId = b.dataset.gotoId || null;
-        render();
-      });
-    });
     app.querySelectorAll('.edit-btn[data-edit]').forEach(b => {
       b.addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation(); openEditModal(b.dataset.edit); });
     });
@@ -959,22 +837,12 @@ const DB = (() => {
       el.addEventListener('click', () => {
         state.query = '';
         state.view = el.dataset.view;
-        if (el.dataset.tier){
+        if (el.dataset.subcat){
           state.selectedCategory = el.dataset.cat;
           state.selectedSubcat = el.dataset.subcat;
-          state.selectedTier = el.dataset.tier;
-        } else if (el.dataset.subcat){
-          state.selectedCategory = el.dataset.cat;
-          state.selectedSubcat = el.dataset.subcat;
-          state.selectedTier = null;
-          if (el.classList.contains('sub-with-tiers')){
-            const k = el.dataset.cat + '|' + el.dataset.subcat;
-            state.expandedSubs[k] = !state.expandedSubs[k];
-          }
         } else if (el.dataset.cat){
           state.selectedCategory = el.dataset.cat;
           state.selectedSubcat = null;
-          state.selectedTier = null;
           if (el.classList.contains('cat-with-subs')){
             state.expandedCats[el.dataset.cat] = !state.expandedCats[el.dataset.cat];
           }
@@ -994,30 +862,18 @@ const DB = (() => {
     if (state.view === 'pending'){
       wirePendingActions();
     }
-
-    if (state.highlightId){
-      const el = app.querySelector(`.card[data-id="${state.highlightId}"]`);
-      state.highlightId = null;
-      if (el){
-        el.classList.add('flash');
-        if (el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        setTimeout(() => el.classList.remove('flash'), 2800);
-      }
-    }
   }
 
   function renderCard(item, showCatTag){
     const star = item.ohara ? `<span class="ohara-star" title="Ohara's source">★</span>` : '';
+    const sym = TIER_SYMBOL[item.tier] || '';
+    const price = sym ? `<span class="price-tier" title="${escapeHtml(item.tier)} price range">${sym}</span>` : '';
     const editBtn = item.id ? `<button type="button" class="edit-btn" data-edit="${escapeHtml(item.id)}" title="Edit title or link" aria-label="Edit title or link">✎</button>` : '';
-    const chips = item.__refs
-      ? `<div class="cat-chips">${item.__refs.map(r => `<button type="button" class="chip chip-link" data-goto-cat="${escapeHtml(r.cat)}" data-goto-id="${escapeHtml(r.id || '')}" title="Go to this entry in ${escapeHtml(r.cat)}">${escapeHtml(r.label)}</button>`).join('')}</div>`
-      : (item.__cats ? `<div class="cat-chips">${item.__cats.map(c => `<span class="chip">${escapeHtml(c)}</span>`).join('')}</div>` : '');
     if (!item.url){
       return `<div class="card"${item.id ? ` data-id="${escapeHtml(item.id)}"` : ''}>
         ${showCatTag ? `<span class="cat-tag">${escapeHtml(item.__cat||'')}</span>` : ''}
         ${editBtn}
         <span class="name" style="cursor:default;">${star}${escapeHtml(item.name)}</span>
-        ${chips}
       </div>`;
     }
     let host = '';
@@ -1027,7 +883,7 @@ const DB = (() => {
       ${showCatTag ? `<span class="cat-tag">${escapeHtml(item.__cat||'')}</span>` : ''}
       <a class="name" href="${escapeHtml(item.url)}" target="_blank" rel="noopener">${star}${escapeHtml(item.name)}</a>
       <span class="url">${escapeHtml(host)}</span>
-      ${chips}
+      ${price}
       <a class="visit" href="${escapeHtml(item.url)}" target="_blank" rel="noopener">Open Link →</a>
     </div>`;
   }
@@ -1052,29 +908,8 @@ const DB = (() => {
     return order.map(key => {
       const groupItems = buckets[key];
       const heading = key ? `<div class="subcat-heading">${escapeHtml(key)} (${groupItems.length})</div>` : '';
-      return `<div class="subcat-block">${heading}${renderTierGroups(groupItems, showCatTag)}</div>`;
+      return `<div class="subcat-block">${heading}<div class="grid">${groupItems.map(item => renderCard(item, showCatTag)).join('')}</div></div>`;
     }).join('');
-  }
-
-  // Inside a subcategory, items carrying a price tier are grouped Low -> High.
-  function renderTierGroups(groupItems, showCatTag){
-    if (!groupItems.some(i => i.tier)){
-      return `<div class="grid">${groupItems.map(item => renderCard(item, showCatTag)).join('')}</div>`;
-    }
-    const keys = [];
-    const by = {};
-    groupItems.forEach(item => {
-      const k = item.tier || '';
-      if (!(k in by)){ by[k] = []; keys.push(k); }
-      by[k].push(item);
-    });
-    const rank = k => { const n = TIER_ORDER.indexOf(k); return n < 0 ? 100 : n; };
-    keys.sort((a, b) => (a === '' ? -1 : b === '' ? 1 : (rank(a) - rank(b)) || a.localeCompare(b, 'en', { sensitivity: 'base' })));
-    return keys.map(k => `
-      <div class="tier-block">
-        ${k ? `<div class="tier-heading">${escapeHtml(k)} (${by[k].length})</div>` : ''}
-        <div class="grid">${by[k].map(item => renderCard(item, showCatTag)).join('')}</div>
-      </div>`).join('');
   }
 
   function renderPending(){
