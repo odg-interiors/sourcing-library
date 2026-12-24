@@ -281,7 +281,6 @@
     margin:2px 0 14px; line-height:1.4;
   }
   .check-row input{ margin-top:2px; }
-  .ohara-star{ color:#C8962E; margin-right:5px; font-size:0.95em; }
   .price-tier{
     display:inline-block; font-family:'Archivo', sans-serif; font-weight:600;
     font-size:11px; letter-spacing:0.06em; color:var(--ink-soft);
@@ -885,7 +884,7 @@ function vendorFirstRaw(name, vendor){
     app.innerHTML = `
       <header class="top">
         <div>
-          <p class="brand-eyebrow">ODG Interiors — Internal · Secure build 3 · ${totalResources} links</p>
+          <p class="brand-eyebrow">ODG Interiors — Internal · Secure build 4 · ${totalResources} links</p>
           <h1>Sourcing Library</h1>
         </div>
         <div class="top-right">
@@ -960,7 +959,6 @@ function vendorFirstRaw(name, vendor){
   }
 
   function renderCard(item, showCatTag){
-    const star = item.ohara ? `<span class="ohara-star" title="Ohara's source">★</span>` : '';
     const sym = TIER_SYMBOL[item.tier] || '';
     const price = sym ? `<span class="price-tier" title="${escapeHtml(item.tier)} price range">${sym}</span>` : '';
     const editBtn = item.id ? `<button type="button" class="edit-btn" data-edit="${escapeHtml(item.id)}" title="Edit title or link" aria-label="Edit title or link">✎</button>` : '';
@@ -968,7 +966,7 @@ function vendorFirstRaw(name, vendor){
       return `<div class="card"${item.id ? ` data-id="${escapeHtml(item.id)}"` : ''}>
         ${showCatTag ? `<span class="cat-tag">${escapeHtml(item.__cat||'')}</span>` : ''}
         ${editBtn}
-        <span class="name" style="cursor:default;">${star}${escapeHtml(item.name)}</span>
+        <span class="name" style="cursor:default;">${escapeHtml(item.name)}</span>
       </div>`;
     }
     let host = '';
@@ -976,7 +974,7 @@ function vendorFirstRaw(name, vendor){
     return `<div class="card"${item.id ? ` data-id="${escapeHtml(item.id)}"` : ''}>
       ${editBtn}
       ${showCatTag ? `<span class="cat-tag">${escapeHtml(item.__cat||'')}</span>` : ''}
-      <a class="name" href="${escapeHtml(item.url)}" target="_blank" rel="noopener">${star}${escapeHtml(item.name)}</a>
+      <a class="name" href="${escapeHtml(item.url)}" target="_blank" rel="noopener">${escapeHtml(item.name)}</a>
       <span class="url">${escapeHtml(host)}</span>
       ${price}
       <a class="visit" href="${escapeHtml(item.url)}" target="_blank" rel="noopener">Open Link →</a>
