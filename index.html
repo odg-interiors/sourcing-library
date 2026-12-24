@@ -685,6 +685,99 @@ const DB = (() => {
     return c !== 0 ? c : byName(a, b);
   }
 
+  // ---- One-time title tidy: make every title start with the vendor name ----
+// Vendor-first title rule. The same code goes into the page.
+function vfPlain(s){ return (s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/&/g,'and').replace(/[^a-z0-9]+/g,''); }
+function vfToks(s){ return (s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/&/g,' and ').split(/[^a-z0-9]+/).filter(Boolean); }
+// Names the vendor goes by: the full vendor, without a "(...)" part, and the "(...)" part itself.
+function vfAliases(vendor){
+  const out=[vendor]; const m=vendor.match(/^(.*?)\s*\(([^)]*)\)\s*$/);
+  if (m){ if(m[1].trim()) out.push(m[1].trim()); if(m[2].trim()) out.push(m[2].trim()); }
+  return out;
+}
+function vfStartsAlias(name, alias){
+  const pv=vfPlain(alias); if(!pv) return false;
+  for (let i=1;i<=name.length;i++){
+    if (vfPlain(name.slice(0,i))===pv && (i===name.length || !/[A-Za-z0-9]/.test(name[i]))) return true;
+  }
+  return false;
+}
+function vfStarts(name, vendor){ return vfAliases(vendor).some(a=>vfStartsAlias(name,a)); }
+// Is this piece of the title just the vendor's name (maybe with a few extra words like "Company" or "Online Shop")?
+function vfSegMatch(seg, vendor){
+  const st=vfToks(seg);
+  return vfAliases(vendor).some(a=>{
+    if (vfPlain(seg)===vfPlain(a)) return true;
+    const at=vfToks(a); if(!at.length || st.length>at.length+4) return false;
+    for (let i=0;i+at.length<=st.length;i++){ if (at.every((w,j)=>st[i+j]===w)) return true; }
+    return false;
+  });
+}
+function vfCase(vendor, segText){
+  const noLower = !/[a-z]/.test(vendor);
+  const mixed = /[a-z]/.test(segText) && /[A-Z]/.test(segText);
+  return (noLower && mixed && vfPlain(segText)===vfPlain(vendor)) ? segText.trim() : vendor;
+}
+const VF_SEP = /(\s+[—–|•·»]\s+|\s+::\s+|\s+:\s+|\s+-\s+)/;
+function vendorFirst(name, vendor){ const r=vendorFirstRaw(name,vendor); r.name=r.name.replace(/\s+[—–\-|•·»:]+\s*$/,'').trim(); return r; }
+function vendorFirstRaw(name, vendor){
+  name=(name||'').trim(); vendor=(vendor||'').trim();
+  if(!name||!vendor) return {name,how:'skip'};
+  if (vfStarts(name, vendor)) return {name,how:'kept'};
+  if (/^https?:\/\//i.test(name)) return {name:vendor,how:'vendor-only'};
+  const pn=vfPlain(name);
+  if (vfAliases(vendor).some(a=>vfPlain(a).includes(pn))) return {name:vendor,how:'vendor-only'};   // title is just part of the vendor name
+  const parts = name.split(VF_SEP);      // text, sep, text, sep, text...
+  const segs=[]; for (let i=0;i<parts.length;i+=2) segs.push({t:parts[i], sep:parts[i+1]||''});
+  const vIdx = segs.map((s,i)=>vfSegMatch(s.t,vendor)?i:-1).filter(i=>i>=0);
+  if (vIdx.length && vIdx.length<segs.length){
+    const keep = segs.filter((s,i)=>!vIdx.includes(i));
+    let rest=''; keep.forEach((s,i)=>{ rest += s.t + (i<keep.length-1 ? (s.sep && vIdx.indexOf(segs.indexOf(s)+1)<0 ? s.sep : ' — ') : ''); });
+    rest=rest.trim();
+    const v = vfCase(vendor, segs[vIdx[0]].t);
+    return {name: rest ? v+' — '+rest : v, how:'moved'};
+  }
+  const esc = vendor.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+  const m = name.match(new RegExp('[,\\s]+by\\s+'+esc+'\\.?$','i'));
+  if (m){ const rest=name.slice(0,m.index).trim(); if (rest) return {name: vendor+' — '+rest, how:'by'}; }
+  return {name: vendor+' — '+name, how: pn.includes(vfPlain(vendor))?'prefix-mentioned':'prefix-absent'};
+}
+
+  async function tidyTitles(){
+    const planned = {};
+    let total = 0;
+    for (const cat of Object.keys(state.resources)){
+      const n = state.resources[cat].filter(it => it.vendor && vendorFirst(it.name, it.vendor).name !== (it.name || '').trim()).length;
+      if (n){ planned[cat] = n; total += n; }
+    }
+    if (!total){ showToast('Every title already starts with the vendor name.'); return; }
+    if (!confirm('Rename ' + total + ' titles so each one starts with the vendor name?\n\nExample: "Hooks & Hardware — Dunlin Home" becomes "Dunlin Home — Hooks & Hardware".\n\nAny single title can be put back with Reset to original in its ✎ editor.')) return;
+    const cats = Object.keys(planned);
+    let done = 0;
+    try {
+      for (const cat of cats){
+        showToast('Updating titles… ' + (done + 1) + ' of ' + cats.length + ' categories');
+        state.resources[cat] = await DB.mutateCategory(cat, items => items.map(it => {
+          if (!it.vendor) return it;
+          const r = vendorFirst(it.name, it.vendor);
+          if (r.name === (it.name || '').trim()) return it;
+          const n = Object.assign({}, it);
+          if (!n.orig) n.orig = { name: it.name, url: it.url, vendor: it.vendor || '' };
+          n.name = r.name;
+          return n;
+        }));
+        done++;
+      }
+    } catch(e){
+      console.error(e);
+      render();
+      showToast('Stopped partway (' + done + ' of ' + cats.length + ' categories done). Click Tidy titles again to finish.');
+      return;
+    }
+    render();
+    showToast('Done. ' + total + ' titles now start with the vendor name.');
+  }
+
   function catCount(name){ return state.resources[name].length; }
   function catLabel(name){ return name; }
 
@@ -792,7 +885,7 @@ const DB = (() => {
     app.innerHTML = `
       <header class="top">
         <div>
-          <p class="brand-eyebrow">ODG Interiors — Internal · Secure build 2 · ${totalResources} links</p>
+          <p class="brand-eyebrow">ODG Interiors — Internal · Secure build 3 · ${totalResources} links</p>
           <h1>Sourcing Library</h1>
         </div>
         <div class="top-right">
@@ -800,6 +893,7 @@ const DB = (() => {
             <input id="searchInput" type="text" placeholder="Search vendors, links…" value="${escapeHtml(state.query)}">
           </div>
           <button class="btn-primary" id="addBtn">+ Add Resource</button>
+          <button class="btn-ghost" id="tidyBtn" type="button" title="One-time: put the vendor name first in every title">Tidy titles</button>
           <button class="btn-ghost" id="signOutBtn" type="button">Sign out</button>
         </div>
       </header>
@@ -828,6 +922,7 @@ const DB = (() => {
       el.selectionStart = el.selectionEnd = el.value.length;
     });
     document.getElementById('addBtn').addEventListener('click', openModal);
+    document.getElementById('tidyBtn').addEventListener('click', tidyTitles);
     document.getElementById('signOutBtn').addEventListener('click', () => AUTH.signOut());
     app.querySelectorAll('.edit-btn[data-edit]').forEach(b => {
       b.addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation(); openEditModal(b.dataset.edit); });
